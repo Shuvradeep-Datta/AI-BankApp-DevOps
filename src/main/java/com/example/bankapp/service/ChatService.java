@@ -2,15 +2,21 @@ package com.example.bankapp.service;
 
 import com.example.bankapp.model.Account;
 import com.example.bankapp.model.Transaction;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 @Service
 public class ChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
     @Value("${ollama.url}")
     private String ollamaUrl;
@@ -18,11 +24,15 @@ public class ChatService {
     @Value("${ollama.model}")
     private String model;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate;
     private final AccountService accountService;
 
     public ChatService(AccountService accountService) {
         this.accountService = accountService;
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(10));
+        factory.setReadTimeout(Duration.ofSeconds(180));
+        this.restTemplate = new RestTemplate(factory);
     }
 
     public String chat(Account account, String userMessage) {
@@ -35,7 +45,11 @@ public class ChatService {
                 Map.of("role", "system", "content", context),
                 Map.of("role", "user", "content", userMessage)
             ),
-            "stream", false
+            "stream", false,
+            "options", Map.of(
+                "num_predict", 128,
+                "num_ctx", 1024
+            )
         );
 
         try {
@@ -43,37 +57,15 @@ public class ChatService {
                 ollamaUrl + "/api/chat", request, Map.class
             );
             if (response != null && response.containsKey("message")) {
-                Map<String, String> message = (Map<String, String>) response.get("message");
-                return message.get("content");
+                Map<String, Object> message = (Map<String, Object>) response.get("message");
+                Object content = message.get("content");
+                return content != null ? content.toString() : "Sorry, I couldn't process that.";
             }
             return "Sorry, I couldn't process that.";
         } catch (Exception e) {
+            log.error("Ollama chat call failed for model={} url={}", model, ollamaUrl, e);
             return "AI assistant is unavailable. Please make sure Ollama is running.";
         }
     }
-
-    private String buildContext(Account account, List<Transaction> transactions) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("You are a helpful banking assistant for BankApp. ");
-        sb.append("Keep answers short and friendly (2-3 sentences max). ");
-        sb.append("\n\nCustomer details:");
-        sb.append("\n- Username: ").append(account.getUsername());
-        sb.append("\n- Balance: $").append(account.getBalance());
-        sb.append("\n- Account ID: ").append(account.getId());
-
-        if (!transactions.isEmpty()) {
-            sb.append("\n\nRecent transactions:");
-            int limit = Math.min(transactions.size(), 5);
-            for (int i = 0; i < limit; i++) {
-                Transaction t = transactions.get(i);
-                sb.append("\n- ").append(t.getType())
-                  .append(": $").append(t.getAmount())
-                  .append(" on ").append(t.getTimestamp().toLocalDate());
-            }
-        } else {
-            sb.append("\n\nNo transactions yet.");
-        }
-
-        return sb.toString();
-    }
+    // buildContext(...) same rakho
 }
